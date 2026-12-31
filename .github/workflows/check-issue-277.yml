@@ -1,0 +1,40 @@
+name: Check issue 277
+on:
+  push:
+    branches: [check/issue-277]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, fix/invalid-ip-extraction]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Analyze, read the results, export
+        run: |
+          python -u app.py > app.log 2>&1 &
+          timeout 60 bash -c 'until curl -sf localhost:5000/about > /dev/null; do sleep 1; done'
+          analyze() {
+            curl -sf localhost:5000/api/analyze -H 'Content-Type: application/json' \
+              -d "{\"text\": \"$1\", \"engines\": []}" | jq -r .analysis_id
+          }
+          mixed=$(analyze "Exchange 15.2.986.5 contacted 8.8.8.8")
+          only=$(analyze "15.2.986.5")
+          sleep 5
+          echo "Results:"; curl -s "localhost:5000/api/results/$mixed"
+          for format in csv excel; do
+            curl -s -o "export.$format" -w "$format export: HTTP %{http_code}\n" \
+              "localhost:5000/export/$mixed?format=$format"
+          done
+          cat export.csv
+          echo "ValueError lines in the log: $(grep -c '^ValueError' app.log)"
+          echo "History links to the number-only analysis: $(curl -s localhost:5000/history | grep -c "$only")"
